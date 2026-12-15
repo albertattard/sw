@@ -4437,7 +4437,12 @@ fn display_url_rejects_untrusted_https_certificate_in_cli() {
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
         include_bytes!("fixtures/tls/server-key.der").to_vec(),
     ));
-    let config = rustls::ServerConfig::builder()
+    // Match the application's ring provider until TASK-212 selects a replacement.
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_no_client_auth()
         .with_single_cert(vec![cert], key)
         .unwrap();
