@@ -4429,6 +4429,63 @@ fn display_file_unknown_extension_falls_back_to_text() {
 }
 
 #[test]
+fn display_url_rejects_untrusted_https_certificate_in_cli() {
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+    use std::sync::Arc;
+
+    let cert = CertificateDer::from(include_bytes!("fixtures/tls/server.der").to_vec());
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
+        include_bytes!("fixtures/tls/server-key.der").to_vec(),
+    ));
+    let config = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert], key)
+        .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    listener.set_nonblocking(true).unwrap();
+    let server = thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let socket = loop {
+            match listener.accept() {
+                Ok((socket, _)) => break socket,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(Instant::now() < deadline, "CLI did not connect");
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("failed to accept TLS connection: {error}"),
+            }
+        };
+        socket
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let connection = rustls::ServerConnection::new(Arc::new(config)).unwrap();
+        let mut stream = rustls::StreamOwned::new(connection, socket);
+        let mut request = [0; 1024];
+        assert!(
+            stream.read(&mut request).is_err(),
+            "untrusted TLS connection was accepted"
+        );
+    });
+    let dir = prepare_workspace();
+    fs::write(
+        dir.join("sw-runbook.yaml"),
+        format!("entries:\n  - type: DisplayUrl\n    url: https://localhost:{port}/file.txt\n"),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_sw"))
+        .args(["run"])
+        .current_dir(dir)
+        .env("NO_PROXY", "localhost,127.0.0.1")
+        .env("no_proxy", "localhost,127.0.0.1")
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Failed to fetch DisplayUrl"));
+}
+
+#[test]
 fn display_url_fetches_and_renders_remote_markdown() {
     let dir = prepare_workspace();
     let url = serve_one_http_response(

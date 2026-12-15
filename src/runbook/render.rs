@@ -1030,13 +1030,18 @@ fn render_display_url(entry: &Value) -> Result<String, RenderError> {
 }
 
 fn fetch_display_url(entry: &Value, url: &str) -> Result<String, RenderError> {
+    fetch_display_url_with_builder(entry, url, reqwest::blocking::Client::builder())
+}
+
+fn fetch_display_url_with_builder(
+    entry: &Value,
+    url: &str,
+    builder: reqwest::blocking::ClientBuilder,
+) -> Result<String, RenderError> {
     let timeout = display_url_timeout(entry)?;
-    let client = reqwest::blocking::Client::builder()
-        .timeout(timeout)
-        .build()
-        .map_err(|err| {
-            RenderError::Operational(format!("Failed to prepare DisplayUrl client: {err}"))
-        })?;
+    let client = builder.timeout(timeout).build().map_err(|err| {
+        RenderError::Operational(format!("Failed to prepare DisplayUrl client: {err}"))
+    })?;
     let response = client.get(url).send().map_err(|err| {
         RenderError::Operational(format!("Failed to fetch DisplayUrl `{url}`: {err}"))
     })?;
@@ -1053,6 +1058,10 @@ fn fetch_display_url(entry: &Value, url: &str) -> Result<String, RenderError> {
         ))
     })
 }
+
+#[cfg(test)]
+#[path = "render_https_tests.rs"]
+mod https_tests;
 
 fn display_url_timeout(entry: &Value) -> Result<StdDuration, RenderError> {
     let Some(timeout) = entry.get("timeout") else {
